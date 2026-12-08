@@ -55,10 +55,12 @@ export const GemBatchModal: React.FC<GemBatchModalProps> = ({
   isSubmitting = false,
 }) => {
   const [rawJson, setRawJson] = useState('');
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
       setRawJson('');
+      setSubmitError(null);
     }
   }, [isOpen]);
 
@@ -93,7 +95,10 @@ export const GemBatchModal: React.FC<GemBatchModalProps> = ({
   const handlePasteFromClipboard = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) setRawJson(text);
+      if (text) {
+        setRawJson(text);
+        setSubmitError(null);
+      }
     } catch {
       // Fallback: user can paste manually with Cmd+V / Ctrl+V
     }
@@ -102,7 +107,12 @@ export const GemBatchModal: React.FC<GemBatchModalProps> = ({
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!parsedResult.valid || !parsedResult.data) return;
-    await onSubmit(parsedResult.data);
+    setSubmitError(null);
+    try {
+      await onSubmit(parsedResult.data);
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Error al guardar el lote en Google Sheets.');
+    }
   };
 
   const previewItems = useMemo(() => {
@@ -268,6 +278,16 @@ export const GemBatchModal: React.FC<GemBatchModalProps> = ({
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {submitError && (
+            <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 text-xs flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold text-rose-300">Error al guardar en Google Sheets</p>
+                <p>{submitError}</p>
               </div>
             </div>
           )}

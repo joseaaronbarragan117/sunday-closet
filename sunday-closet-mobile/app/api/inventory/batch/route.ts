@@ -14,6 +14,10 @@ export async function OPTIONS() {
   return new NextResponse(null, { status: 200, headers: corsHeaders });
 }
 
+/**
+ * Obtiene el prefijo de 3 letras en mayúsculas a partir de tipoPrenda
+ * (sin acentos ni caracteres especiales; rellena con 'X' si tiene menos de 3 letras).
+ */
 function getSkuPrefix(tipoPrenda: string): string {
   const clean = (tipoPrenda || 'Prenda')
     .normalize('NFD')
@@ -27,6 +31,18 @@ export async function POST(request: Request) {
   try {
     const spreadsheetId = getSpreadsheetId();
     const clientEmail = process.env.GOOGLE_CLIENT_EMAIL || '';
+    const privateKey = process.env.GOOGLE_PRIVATE_KEY || '';
+
+    if (!spreadsheetId || !clientEmail || !privateKey) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            'Credenciales de Google Sheets no configuradas en el servidor (GOOGLE_SHEETS_SPREADSHEET_ID, GOOGLE_CLIENT_EMAIL o GOOGLE_PRIVATE_KEY).',
+        },
+        { status: 500, headers: corsHeaders }
+      );
+    }
 
     const rawBody = await request.text();
     const cleanJsonText = rawBody
@@ -66,39 +82,32 @@ export async function POST(request: Request) {
     const fechaActual = new Date().toISOString().split('T')[0];
     const fechaLote = nombreLote ? fechaActual : '';
 
-    const existingPrefixCounts: Record<string, number> = {};
+    const sheets = getGoogleSheetsClient();
 
-    if (spreadsheetId && clientEmail) {
-      const sheets = getGoogleSheetsClient();
-      let response;
-      try {
-        response = await sheets.spreadsheets.values.get({
-          spreadsheetId,
-          range: "'Inventario Central'!A2:C",
-        });
-      } catch {
-        response = await sheets.spreadsheets.values.get({
-          spreadsheetId,
-          range: 'A2:C',
-        });
-      }
+    // 1. Leer las filas actuales de 'Inventario Central' para calcular el siguiente consecutivo por prefijo
+    const readResponse = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: "'Inventario Central'!A2:C",
+    });
 
-      const rows = response.data.values || [];
-      rows.forEach((row: string[]) => {
-        const skuCell = (row[0] || '').trim().toUpperCase();
-        const skuMatch = skuCell.match(/^SUN-([A-Z]{3})-(\d+)$/);
-        if (skuMatch) {
-          const pref = skuMatch[1];
-          existingPrefixCounts[pref] = (existingPrefixCounts[pref] || 0) + 1;
-        } else {
-          const existingType = (row[2] || '').trim();
-          if (existingType) {
-            const pref = getSkuPrefix(existingType);
-            existingPrefixCounts[pref] = (existingPrefixCounts[pref] || 0) + 1;
-          }
+    const existingPrefixMax: Record<string, number> = {};
+    const existingRows = readResponse.data.values || [];
+
+    existingRows.forEach((row: string[]) => {
+      const skuCell = (row[0] || '').trim().toUpperCase();
+      const skuMatch = skuCell.match(/^SUN-([A-Z]{3})-(\d+)$/);
+      if (skuMatch) {
+        const pref = skuMatch[1];
+        const num = parseInt(skuMatch[2], 10) || 0;
+        existingPrefixMax[pref] = Math.max(existingPrefixMax[pref] || 0, num);
+      } else {
+        const existingType = (row[2] || '').trim();
+        if (existingType) {
+          const pref = getSkuPrefix(existingType);
+          existingPrefixMax[pref] = (existingPrefixMax[pref] || 0) + 1;
         }
-      });
-    }
+      }
+    });
 
     const newInventoryItems: InventoryItem[] = [];
     const rowsToAppend: (string | number)[][] = [];
@@ -107,12 +116,13 @@ export async function POST(request: Request) {
       const tipoPrenda = String(p.tipoPrenda || 'Prenda').trim();
       const prefix = getSkuPrefix(tipoPrenda);
 
-      const nextCount = (existingPrefixCounts[prefix] || 0) + 1;
-      existingPrefixCounts[prefix] = nextCount;
+      const nextCount = (existingPrefixMax[prefix] || 0) + 1;
+      existingPrefixMax[prefix] = nextCount;
 
       const numberString = String(nextCount).padStart(3, '0');
       const computedSku = `SUN-${prefix}-${numberString}`;
 
+      // 2. Costos y Precios (Columnas J y K)
       const hasCustomCost =
         p.precioCompra !== null &&
         p.precioCompra !== undefined &&
@@ -165,6 +175,7 @@ export async function POST(request: Request) {
 
       newInventoryItems.push(newItem);
 
+      // 3. Relleno de las 21 columnas exactas (A-U)
       rowsToAppend.push([
         computedSku,                  // Col A (0): SKU generado
         '',                           // Col B (1): "" (vacío)
@@ -190,22 +201,34 @@ export async function POST(request: Request) {
       ]);
     }
 
-    if (spreadsheetId && clientEmail && rowsToAppend.length > 0) {
-      const sheets = getGoogleSheetsClient();
-      await sheets.spreadsheets.values.append({
-        spreadsheetId,
-        range: "'Inventario Central'!A:U",
-        valueInputOption: 'USER_ENTERED',
-        requestBody: {
-          values: rowsToAppend,
+    // 4. Insertar filas reales en 'Inventario Central' (Columnas A-U) y verificar respuesta de Google Sheets
+    const appendRes = await sheets.spreadsheets.values.append({
+      spreadsheetId,
+      range: "'Inventario Central'!A1:U1",
+      valueInputOption: 'USER_ENTERED',
+      insertDataOption: 'INSERT_ROWS',
+      requestBody: {
+        values: rowsToAppend,
+      },
+    });
+
+    const updatedRows = appendRes.data?.updates?.updatedRows ?? 0;
+    if (updatedRows !== rowsToAppend.length) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Error al verificar escritura en Google Sheets: se esperaban ${rowsToAppend.length} filas y se confirmaron ${updatedRows}.`,
         },
-      });
+        { status: 500, headers: corsHeaders }
+      );
     }
 
     return NextResponse.json(
       {
         success: true,
         count: newInventoryItems.length,
+        updatedRows,
+        updatedRange: appendRes.data?.updates?.updatedRange || null,
         items: newInventoryItems,
         message: `¡Lote "${nombreLote || 'Sin nombre'}" procesado con éxito (${newInventoryItems.length} prendas insertadas en 'Inventario Central')!`,
       },
@@ -213,10 +236,14 @@ export async function POST(request: Request) {
     );
   } catch (error: any) {
     console.error('[API Inventory Batch POST] Error:', error);
+    const apiMessage =
+      error?.response?.data?.error?.message ||
+      error?.message ||
+      'Error al escribir lote masivo JSON en Google Sheets';
     return NextResponse.json(
       {
         success: false,
-        error: error?.message || 'Error al procesar lote masivo JSON',
+        error: apiMessage,
       },
       { status: 500, headers: corsHeaders }
     );

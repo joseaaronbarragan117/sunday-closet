@@ -323,23 +323,26 @@ export default function DashboardPage() {
 
       const data = await res.json();
 
-      if (data.success && data.items) {
-        const cleanNew = sanitizeItems([...data.items, ...items]);
-        setItems(cleanNew);
-        try {
-          localStorage.setItem('sunday_inventory_cache', JSON.stringify(cleanNew));
-        } catch {
-          // ignore
-        }
-        setIsGemModalOpen(false);
-        setActiveTab('inventory');
-        alert(`✨ ${data.message || 'Lote desde Gem agregado con éxito.'}`);
-      } else {
-        alert(data.error || 'Hubo un problema procesando el JSON del lote.');
+      if (!res.ok || !data.success || !Array.isArray(data.items)) {
+        throw new Error(data.error || `Error del servidor (HTTP ${res.status}) al guardar el lote en Google Sheets.`);
       }
-    } catch (err) {
+
+      const cleanNew = sanitizeItems([...data.items, ...items]);
+      setItems(cleanNew);
+      try {
+        localStorage.setItem('sunday_inventory_cache', JSON.stringify(cleanNew));
+      } catch {
+        // ignore
+      }
+      setIsGemModalOpen(false);
+      setActiveTab('inventory');
+
+      // Re-fetch directly from Google Sheets to confirm persistence
+      await fetchInventory();
+      alert(`✨ ${data.message || 'Lote desde Gem agregado con éxito.'}`);
+    } catch (err: any) {
       console.error('Add gem batch error:', err);
-      alert('Error en la petición para guardar el lote desde Gem.');
+      throw err;
     } finally {
       setIsSubmittingGemBatch(false);
     }
