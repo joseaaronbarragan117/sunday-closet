@@ -5,6 +5,7 @@ import { InventoryItem } from "@/types/inventory";
 import { formatDriveImageUrl } from "@/lib/imageUrl";
 import { DriveImage } from "@/components/common/DriveImage";
 import { getApiBase } from "@/lib/apiConfig";
+import { CameraScannerModal } from "@/components/barcode/CameraScannerModal";
 import {
   Store,
   X,
@@ -46,6 +47,7 @@ export const PosModal: React.FC<PosModalProps> = ({
   const [customerNotes, setCustomerNotes] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -61,6 +63,7 @@ export const PosModal: React.FC<PosModalProps> = ({
       setSearchTerm("");
       setCustomerNotes("");
       setFeedbackMsg(null);
+      setIsCameraOpen(false);
     }
   }, [isOpen]);
 
@@ -290,6 +293,17 @@ export const PosModal: React.FC<PosModalProps> = ({
                 )}
               </div>
 
+              {/* Botón Escanear con Cámara 📷 */}
+              <button
+                type="button"
+                onClick={() => setIsCameraOpen(true)}
+                title="Escanear código de barras con la cámara del celular"
+                className="px-3.5 py-3 rounded-2xl bg-rose-500/20 hover:bg-rose-500/30 active:scale-95 border border-rose-500/40 text-rose-300 flex items-center gap-1.5 text-xs font-semibold shrink-0 transition-all cursor-pointer shadow-xs"
+              >
+                <span className="text-base">📷</span>
+                <span className="inline font-bold">Cámara</span>
+              </button>
+
               {/* Botón Modo Pistola */}
               <button
                 type="button"
@@ -506,6 +520,38 @@ export const PosModal: React.FC<PosModalProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Modal de Escaneo con Cámara Móvil */}
+      <CameraScannerModal
+        isOpen={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onScanSuccess={(scannedSku) => {
+          setIsCameraOpen(false);
+          const query = scannedSku.replace(/[\r\n\s]+/g, "").toLowerCase();
+          const matched = availableItems.find(
+            (i) => i.sku.replace(/[\r\n\s]+/g, "").toLowerCase() === query
+          );
+
+          if (matched) {
+            handleAddToCart(matched);
+            playScanBeep();
+            setFeedbackMsg({
+              type: "success",
+              text: `📷 ¡Prenda escaneada: ${matched.sku} (${matched.type}) añadida al carrito!`,
+            });
+          } else {
+            const anyMatch = items.find(
+              (i) => i.sku.replace(/[\r\n\s]+/g, "").toLowerCase() === query
+            );
+            setFeedbackMsg({
+              type: "error",
+              text: anyMatch
+                ? `Prenda "${anyMatch.sku}" encontrada, pero su estado actual es "${anyMatch.status}".`
+                : `Prenda con código "${scannedSku}" no encontrada en el inventario.`,
+            });
+          }
+        }}
+      />
     </div>
   );
 };

@@ -478,9 +478,9 @@ export const PosModal: React.FC<PosModalProps> = ({
         onClose={() => setIsCameraOpen(false)}
         onScanSuccess={(scannedSku) => {
           setIsCameraOpen(false);
-          const query = scannedSku.trim().toLowerCase();
+          const query = scannedSku.replace(/[\r\n\s]+/g, "").toLowerCase();
           const matched = availableItems.find(
-            (i) => i.sku.toLowerCase() === query
+            (i) => i.sku.replace(/[\r\n\s]+/g, "").toLowerCase() === query
           );
 
           if (matched) {
@@ -490,9 +490,14 @@ export const PosModal: React.FC<PosModalProps> = ({
               text: `📷 ¡Prenda escaneada: ${matched.sku} (${matched.type}) añadida al carrito!`,
             });
           } else {
+            const anyMatch = items.find(
+              (i) => i.sku.replace(/[\r\n\s]+/g, "").toLowerCase() === query
+            );
             setFeedbackMsg({
               type: "error",
-              text: `Prenda con código "${scannedSku}" no encontrada o no disponible.`,
+              text: anyMatch
+                ? `Prenda "${anyMatch.sku}" encontrada, pero su estado actual es "${anyMatch.status}".`
+                : `Prenda con código "${scannedSku}" no encontrada en el inventario.`,
             });
           }
         }}
