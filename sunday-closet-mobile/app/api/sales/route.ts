@@ -27,6 +27,14 @@ export async function POST(request: Request) {
   try {
     const spreadsheetId = getSpreadsheetId();
     const clientEmail = process.env.GOOGLE_CLIENT_EMAIL || "";
+    const privateKey = process.env.GOOGLE_PRIVATE_KEY || "";
+
+    if (!spreadsheetId || !clientEmail || !privateKey) {
+      return NextResponse.json(
+        { success: false, error: "Credenciales de Google Sheets no configuradas en el servidor." },
+        { status: 500, headers: corsHeaders }
+      );
+    }
 
     const body: ProcessSalePayload = await request.json();
     const { channel, paymentMethod, customerNotes, items } = body;
@@ -41,36 +49,38 @@ export async function POST(request: Request) {
     const today = new Date().toISOString().split("T")[0];
     const skusSold = items.map((i) => i.sku);
 
-    if (spreadsheetId && clientEmail) {
-      const sheets = getGoogleSheetsClient();
+    const sheets = getGoogleSheetsClient();
 
-      let response;
-      try {
-        response = await sheets.spreadsheets.values.get({
+    let response;
+    try {
+      response = await sheets.spreadsheets.values.get({
+        spreadsheetId,
+        range: "'Inventario Central'!A2:A",
+      });
+    } catch {
+      response = await sheets.spreadsheets.values.get({
+        spreadsheetId,
+        range: "A2:A",
+      });
+    }
+
+    const rows = response.data.values || [];
+
+    for (const item of items) {
+      const targetSku = (item.sku || "").trim().toUpperCase();
+      const rowIndex = rows.findIndex(
+        (r: string[]) => (r[0] || "").trim().toUpperCase() === targetSku
+      );
+      if (rowIndex !== -1) {
+        const sheetRow = rowIndex + 2;
+
+        // Col I: Estado -> 'Vendido'
+        await sheets.spreadsheets.values.update({
           spreadsheetId,
-          range: "'Inventario Central'!A2:A",
+          range: `'Inventario Central'!I${sheetRow}`,
+          valueInputOption: "USER_ENTERED",
+          requestBody: { values: [["Vendido"]] },
         });
-      } catch (err) {
-        response = await sheets.spreadsheets.values.get({
-          spreadsheetId,
-          range: "A2:A",
-        });
-      }
-
-      const rows = response.data.values || [];
-
-      for (const item of items) {
-        const rowIndex = rows.findIndex((r: string[]) => r[0] === item.sku);
-        if (rowIndex !== -1) {
-          const sheetRow = rowIndex + 2;
-
-          // Col I: Estado -> 'Vendido'
-          await sheets.spreadsheets.values.update({
-            spreadsheetId,
-            range: `'Inventario Central'!I${sheetRow}`,
-            valueInputOption: "USER_ENTERED",
-            requestBody: { values: [["Vendido"]] },
-          });
 
           // Read header row to dynamically determine sale and visibility column positions
           const headerRes = await sheets.spreadsheets.values.get({
