@@ -114,7 +114,6 @@ export async function POST(request: Request) {
             valueInputOption: "USER_ENTERED",
             requestBody: { values: [["FALSO"]] },
           });
-        }
       }
     }
 
