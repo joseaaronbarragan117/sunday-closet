@@ -70,8 +70,10 @@ export const PosModal: React.FC<PosModalProps> = ({
     }
   }, [isOpen]);
 
-  // Filter only Disponible or Apartado items
-  const availableItems = items.filter((item) => item.status === "Disponible" || item.status === "Apartado");
+  // Filter only Disponible or Reservado/Apartado items
+  const availableItems = items.filter(
+    (item) => item.status === "Disponible" || item.status === "Reservado" || (item.status as string) === "Apartado"
+  );
 
   // Search match
   const searchResults = searchTerm.trim() === ""
