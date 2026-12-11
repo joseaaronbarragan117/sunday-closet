@@ -6,7 +6,7 @@ import { formatDriveImageUrl } from '@/lib/imageUrl';
 import {
   readEarlyAccessConfigFromSheets,
   isEarlyAccessWindowOpen,
-} from '@/app/api/early-access/route';
+} from '@/lib/earlyAccessConfig';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
