@@ -1,8 +1,23 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Calendar, Clock, CheckSquare, Square, Sparkles } from 'lucide-react';
+import {
+  X,
+  Calendar,
+  Clock,
+  CheckSquare,
+  Square,
+  Sparkles,
+  Copy,
+  Check,
+  Power,
+  Lock,
+  ExternalLink,
+} from 'lucide-react';
 import { InventoryItem, ScheduleDropPayload } from '@/types/inventory';
+import { getApiBase } from '@/lib/apiConfig';
+
+const EARLY_ACCESS_PUBLIC_URL = 'https://sunday-closet-webm.vercel.app/anticipado';
 
 interface DropSchedulerModalProps {
   isOpen: boolean;
@@ -19,33 +34,70 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
   onScheduleDrop,
   isSubmitting = false,
 }) => {
-  const hiddenItems = items.filter((item) => !item.visibleInWeb);
+  // Items eligible for early access / drop (not visible in general web or already scheduled/selected)
+  const candidateItems = items.filter(
+    (item) =>
+      item.status !== 'Vendido' &&
+      (!item.visibleInWeb || item.status === 'Programado')
+  );
+
   const [selectedSkus, setSelectedSkus] = useState<string[]>([]);
-  const [dropName, setDropName] = useState('');
+  const [dropName, setDropName] = useState('Drop Domingo Vintage');
   const [scheduledAt, setScheduledAt] = useState('');
+  const [earlyAccessActive, setEarlyAccessActive] = useState(false);
+  const [isWindowOpenNow, setIsWindowOpenNow] = useState(false);
+  const [windowClosesAt, setWindowClosesAt] = useState('');
+  const [isTogglingWindow, setIsTogglingWindow] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      // Default datetime to tomorrow at 20:00
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      tomorrow.setHours(20, 0, 0, 0);
-      
-      // Format YYYY-MM-THH:mm for datetime-local input
-      const localIso = tomorrow.toISOString().slice(0, 16);
-      setScheduledAt(localIso);
-      setSelectedSkus([]);
-      setDropName('Drop Domingo Vintage');
-    }
+    if (!isOpen) return;
+
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(20, 0, 0, 0);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const defaultLocal = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(
+      tomorrow.getDate()
+    )}T${pad(tomorrow.getHours())}:${pad(tomorrow.getMinutes())}`;
+
+    setScheduledAt(defaultLocal);
+    setSelectedSkus([]);
+    setDropName('Drop Domingo Vintage');
+
+    const loadCurrentConfig = async () => {
+      try {
+        const res = await fetch(`${getApiBase()}/api/early-access`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.success && data.config) {
+            if (data.config.dropName) setDropName(data.config.dropName);
+            if (data.config.scheduledAt) {
+              setScheduledAt(String(data.config.scheduledAt).slice(0, 16));
+            }
+            if (Array.isArray(data.config.skus) && data.config.skus.length > 0) {
+              setSelectedSkus(data.config.skus);
+            }
+            setEarlyAccessActive(Boolean(data.config.earlyAccessActive));
+            setIsWindowOpenNow(Boolean(data.isWindowActive));
+            setWindowClosesAt(data.config.earlyAccessClosesAt || '');
+          }
+        }
+      } catch {
+        // fallback to defaults
+      }
+    };
+
+    loadCurrentConfig();
   }, [isOpen]);
 
   if (!isOpen) return null;
 
   const toggleSelectAll = () => {
-    if (selectedSkus.length === hiddenItems.length) {
+    if (selectedSkus.length === candidateItems.length) {
       setSelectedSkus([]);
     } else {
-      setSelectedSkus(hiddenItems.map((item) => item.sku));
+      setSelectedSkus(candidateItems.map((item) => item.sku));
     }
   };
 
@@ -53,6 +105,44 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
     setSelectedSkus((prev) =>
       prev.includes(sku) ? prev.filter((s) => s !== sku) : [...prev, sku]
     );
+  };
+
+  const handleCopyEarlyAccessLink = async () => {
+    try {
+      await navigator.clipboard.writeText(EARLY_ACCESS_PUBLIC_URL);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleToggleEarlyAccessWindow = async (action: 'activate_now' | 'close_now') => {
+    try {
+      setIsTogglingWindow(true);
+      const res = await fetch(`${getApiBase()}/api/early-access`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          dropName,
+          scheduledAt,
+          skus: selectedSkus,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.config) {
+        setEarlyAccessActive(Boolean(data.config.earlyAccessActive));
+        setIsWindowOpenNow(Boolean(data.isWindowActive));
+        setWindowClosesAt(data.config.earlyAccessClosesAt || '');
+      } else {
+        alert(data.error || 'No se pudo actualizar la ventana de acceso anticipado.');
+      }
+    } catch {
+      alert('Error de conexión al actualizar la ventana de acceso anticipado.');
+    } finally {
+      setIsTogglingWindow(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -66,6 +156,22 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
       return;
     }
 
+    // Save early access config first
+    try {
+      await fetch(`${getApiBase()}/api/early-access`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dropName,
+          scheduledAt,
+          skus: selectedSkus,
+          earlyAccessActive,
+        }),
+      });
+    } catch {
+      // continue to schedule drop
+    }
+
     await onScheduleDrop({
       dropName,
       scheduledAt,
@@ -75,17 +181,17 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl relative flex flex-col max-h-[90vh]">
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl overflow-hidden shadow-2xl relative flex flex-col max-h-[92vh]">
         {/* Modal Header */}
-        <div className="px-6 py-5 border-b border-slate-800 flex items-center justify-between bg-slate-950/40">
+        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/40 shrink-0">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
               <Calendar className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-100">Programar Nuevo Drop</h2>
+              <h2 className="text-lg font-bold text-slate-100">Acceso Anticipado y Drops</h2>
               <p className="text-xs text-slate-400">
-                Selecciona prendas no visibles en web para su lanzamiento programado
+                Configura el próximo drop, activa la ventana de 2 horas y comparte el enlace
               </p>
             </div>
           </div>
@@ -98,7 +204,91 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
         </div>
 
         {/* Modal Content Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-5 overflow-y-auto flex-1">
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1">
+          {/* Early Access Window Control + WhatsApp Link Box */}
+          <div className="p-4 rounded-2xl bg-slate-950/80 border border-slate-800 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full ${
+                      isWindowOpenNow ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                    }`}
+                  />
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                    Ventana de Acceso Anticipado (2 horas)
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  {isWindowOpenNow && windowClosesAt
+                    ? `Activa ahora — cierra a las ${new Date(windowClosesAt).toLocaleTimeString('es-MX', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}`
+                    : 'Cerrada — fuera de la ventana activa se muestra la cuenta regresiva.'}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {isWindowOpenNow ? (
+                  <button
+                    type="button"
+                    disabled={isTogglingWindow}
+                    onClick={() => handleToggleEarlyAccessWindow('close_now')}
+                    className="px-3.5 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Cerrar ventana</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isTogglingWindow}
+                    onClick={() => handleToggleEarlyAccessWindow('activate_now')}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Power className="w-3.5 h-3.5" />
+                    <span>Activar 2 horas ahora</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Copy /anticipado Link for WhatsApp */}
+            <div className="pt-2 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-[11px] text-slate-400 shrink-0">Enlace WhatsApp:</span>
+                <a
+                  href={EARLY_ACCESS_PUBLIC_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-xs font-mono text-amber-300 hover:underline truncate flex items-center gap-1"
+                >
+                  <span className="truncate">/anticipado</span>
+                  <ExternalLink className="w-3 h-3 shrink-0" />
+                </a>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCopyEarlyAccessLink}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 transition-all cursor-pointer"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="text-emerald-300">¡Enlace copiado!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Copiar enlace /anticipado</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+
           {/* Drop Details Inputs */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -117,7 +307,7 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1 flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-amber-400" /> Fecha y Hora de Lanzamiento *
+                <Clock className="w-3.5 h-3.5 text-amber-400" /> Fecha y Hora del Drop General *
               </label>
               <input
                 type="datetime-local"
@@ -133,15 +323,15 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-300">
-                Prendas Invisibles en Web ({hiddenItems.length})
+                Prendas para el Drop / Acceso Anticipado ({candidateItems.length})
               </span>
-              {hiddenItems.length > 0 && (
+              {candidateItems.length > 0 && (
                 <button
                   type="button"
                   onClick={toggleSelectAll}
                   className="text-xs text-amber-400 hover:underline flex items-center gap-1"
                 >
-                  {selectedSkus.length === hiddenItems.length ? (
+                  {selectedSkus.length === candidateItems.length ? (
                     <>
                       <CheckSquare className="w-3.5 h-3.5" /> Deseleccionar todo
                     </>
@@ -154,17 +344,17 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
               )}
             </div>
 
-            <div className="border border-slate-800 rounded-2xl bg-slate-950/60 divide-y divide-slate-800/80 max-h-56 overflow-y-auto">
-              {hiddenItems.length === 0 ? (
+            <div className="border border-slate-800 rounded-2xl bg-slate-950/60 divide-y divide-slate-800/80 max-h-52 overflow-y-auto">
+              {candidateItems.length === 0 ? (
                 <div className="p-6 text-center text-xs text-slate-500">
-                  Todas las prendas están visibles en web. ¡No hay prendas pendientes para programar!
+                  Todas las prendas están visibles en la tienda general. Oculta o agrega nuevas prendas para programarlas.
                 </div>
               ) : (
-                hiddenItems.map((item) => {
+                candidateItems.map((item) => {
                   const isSelected = selectedSkus.includes(item.sku);
                   return (
                     <div
-                      key={item.sku}
+                      key={`${item.sku}-${item.type}`}
                       onClick={() => toggleSelectSku(item.sku)}
                       className={`p-3 flex items-center justify-between cursor-pointer transition-colors ${
                         isSelected ? 'bg-amber-500/10' : 'hover:bg-slate-800/40'
@@ -174,20 +364,25 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
                         <input
                           type="checkbox"
                           checked={isSelected}
-                          onChange={() => {}} // Handled by parent div
+                          onChange={() => {}}
                           className="w-4 h-4 rounded border-slate-700 text-amber-500 focus:ring-amber-500 bg-slate-900"
                         />
                         <div>
-                          <div className="text-sm font-semibold text-slate-200">
-                            {item.sku} - {item.type}
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-xs font-bold text-rose-400">
+                              {item.sku}
+                            </span>
+                            <span className="text-xs font-semibold text-slate-200">
+                              {item.type}
+                            </span>
                           </div>
-                          <div className="text-xs text-slate-400">
-                            {item.brand} | Talla {item.size} | ${item.priceWeb} Web
-                          </div>
+                          <span className="text-[11px] text-slate-400">
+                            {item.brand} · Talla {item.size} · {item.color}
+                          </span>
                         </div>
                       </div>
-                      <span className="text-xs px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-400">
-                        Oculto en Web
+                      <span className="font-mono text-xs font-bold text-emerald-400">
+                        ${item.pricePublished || item.priceWeb || 0}
                       </span>
                     </div>
                   );
@@ -196,37 +391,25 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
             </div>
           </div>
 
-          {/* Cloud Function Cron Banner Info */}
-          <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-300 space-y-1">
-            <div className="flex items-center gap-1.5 font-semibold text-amber-400">
-              <Sparkles className="w-4 h-4" /> Firebase Cloud Function Activated
-            </div>
-            <p className="text-[11px] text-amber-200/80">
-              Al confirmar, el cron job de Firebase revisará la fecha y cambiará el estado a &quot;VERDADERO&quot; en Google Sheets automáticamente llegada la hora del Drop.
-            </p>
-          </div>
-
-          {/* Actions */}
-          <div className="pt-2 flex justify-end gap-3 border-t border-slate-800">
+          {/* Submit Footer */}
+          <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-800">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-400 hover:text-slate-200 bg-slate-800/40 hover:bg-slate-800 transition-colors"
+              disabled={isSubmitting}
+              className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors"
             >
               Cancelar
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || selectedSkus.length === 0}
-              className="px-5 py-2.5 rounded-xl text-xs font-semibold text-slate-950 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 shadow-md shadow-amber-500/20 transition-all disabled:opacity-50 flex items-center gap-2"
+              disabled={isSubmitting || candidateItems.length === 0}
+              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-rose-500 hover:from-amber-600 hover:to-rose-600 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-2 shadow-lg shadow-amber-500/20 transition-all"
             >
-              {isSubmitting ? (
-                <>Programando Drop...</>
-              ) : (
-                <>
-                  <Calendar className="w-4 h-4" /> Programar Drop ({selectedSkus.length})
-                </>
-              )}
+              <Sparkles className="w-4 h-4" />
+              <span>
+                {isSubmitting ? 'Guardando...' : `Guardar Drop (${selectedSkus.length} piezas)`}
+              </span>
             </button>
           </div>
         </form>

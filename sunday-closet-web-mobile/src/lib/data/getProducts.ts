@@ -136,6 +136,52 @@ export async function fetchLiveProducts(): Promise<Product[]> {
   return mockProducts.filter((p: Product) => p.visibleEnWeb && (p.estado === 'disponible' || p.estado === 'apartado'));
 }
 
+export interface EarlyAccessConfig {
+  dropName: string;
+  scheduledAt: string;
+  earlyAccessActive: boolean;
+  earlyAccessOpensAt: string;
+  earlyAccessClosesAt: string;
+  skus: string[];
+}
+
+export interface EarlyAccessData {
+  isWindowActive: boolean;
+  config: EarlyAccessConfig | null;
+  products: Product[];
+}
+
+export async function fetchEarlyAccessData(): Promise<EarlyAccessData> {
+  try {
+    const separator = DASHBOARD_API_URL.includes('?') ? '&' : '?';
+    const res = await fetch(`${DASHBOARD_API_URL}${separator}mode=early-access`, {
+      cache: 'no-store',
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.success) {
+        const mapped: Product[] = Array.isArray(data.products)
+          ? data.products.map(mapItemToProduct)
+          : [];
+        return {
+          isWindowActive: Boolean(data.isWindowActive),
+          config: data.config || null,
+          products: mapped.filter(
+            (p) => p.estado === 'disponible' || p.estado === 'apartado'
+          ),
+        };
+      }
+    }
+  } catch {
+    // Fallback
+  }
+  return {
+    isWindowActive: false,
+    config: null,
+    products: [],
+  };
+}
+
 export async function getLiveProductBySlug(slug: string): Promise<Product | undefined> {
   const cleanSlug = decodeURIComponent(slug).toLowerCase().trim();
   const products = await fetchLiveProducts();

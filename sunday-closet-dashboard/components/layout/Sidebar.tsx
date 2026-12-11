@@ -250,7 +250,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-3">
                 <Calendar className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
-                <span>+ Programar Drop</span>
+                <span>Acceso Anticipado</span>
               </div>
               {hiddenCount > 0 && (
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">

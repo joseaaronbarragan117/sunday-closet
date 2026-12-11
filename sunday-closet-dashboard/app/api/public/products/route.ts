@@ -3,6 +3,10 @@ import { getGoogleSheetsClient, getSpreadsheetId } from '@/lib/googleSheets';
 import { InventoryItem } from '@/types/inventory';
 import { calculatePrices } from '@/lib/priceCalculator';
 import { formatDriveImageUrl } from '@/lib/imageUrl';
+import {
+  readEarlyAccessConfigFromSheets,
+  isEarlyAccessWindowOpen,
+} from '@/app/api/early-access/route';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -20,6 +24,7 @@ export async function GET(request: Request) {
     const spreadsheetId = getSpreadsheetId();
     const clientEmail = process.env.GOOGLE_CLIENT_EMAIL || '';
     const { searchParams } = new URL(request.url);
+    const mode = searchParams.get('mode') || 'general';
     const categoryFilter = searchParams.get('category')?.toLowerCase();
     const brandFilter = searchParams.get('brand')?.toLowerCase();
     const limit = parseInt(searchParams.get('limit') || '100', 10);
@@ -73,7 +78,7 @@ export async function GET(request: Request) {
     });
 
     const rows = response.data.values || [];
-    const publicProducts = rows
+    const allMapped = rows
       .filter((row: string[]) => row.length > 0 && row[0])
       .map((row: string[]) => {
         const cost = parseFloat(row[9]) || 0;
@@ -131,7 +136,70 @@ export async function GET(request: Request) {
           visibleInWeb: isVisible,
           scheduledDropDate,
         };
-      })
+      });
+
+    if (mode === 'early-access') {
+      const config = await readEarlyAccessConfigFromSheets();
+      const isWindowActive = isEarlyAccessWindowOpen(config);
+      const skuSet = new Set(
+        (config.skus || []).map((s) => s.trim().toUpperCase()).filter(Boolean)
+      );
+
+      const earlyAccessProducts = isWindowActive
+        ? allMapped
+            .filter((product) => {
+              const normSku = (product.sku || '').trim().toUpperCase();
+              const inDrop =
+                skuSet.size > 0
+                  ? skuSet.has(normSku)
+                  : (product.status || '').toLowerCase() === 'programado';
+              if (!inDrop) return false;
+
+              const statusLower = (product.status || '').toLowerCase();
+              const isAllowed =
+                statusLower === 'disponible' ||
+                statusLower === 'en stock' ||
+                statusLower === 'programado' ||
+                statusLower === 'apartado' ||
+                statusLower === 'apartada' ||
+                statusLower === 'reservado' ||
+                statusLower === 'reservada';
+              if (!isAllowed) return false;
+              if (categoryFilter && !product.type.toLowerCase().includes(categoryFilter)) return false;
+              if (brandFilter && !product.brand.toLowerCase().includes(brandFilter)) return false;
+              return true;
+            })
+            .map((product) => ({
+              ...product,
+              status:
+                (product.status || '').toLowerCase() === 'programado'
+                  ? ('Disponible' as InventoryItem['status'])
+                  : product.status,
+              visibleInWeb: true,
+            }))
+            .slice(0, limit)
+        : [];
+
+      return NextResponse.json(
+        {
+          success: true,
+          mode: 'early-access',
+          isWindowActive,
+          config,
+          count: earlyAccessProducts.length,
+          products: earlyAccessProducts,
+        },
+        {
+          status: 200,
+          headers: {
+            ...corsHeaders,
+            'Cache-Control': 'no-store',
+          },
+        }
+      );
+    }
+
+    const publicProducts = allMapped
       .filter((product) => {
         if (!product.visibleInWeb) return false;
         const statusLower = (product.status || '').toLowerCase();
