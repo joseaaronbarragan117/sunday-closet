@@ -67,7 +67,10 @@ export async function POST(request: Request) {
       earlyAccessOpensAt = String(body.earlyAccessOpensAt);
       earlyAccessClosesAt = String(body.earlyAccessClosesAt);
     } else if (scheduledAt) {
-      const schedMs = new Date(scheduledAt).getTime();
+      // If naive YYYY-MM-DDTHH:mm without timezone, assume America/Mexico_City (-06:00)
+      const hasTimezone = /([zZ]|[+-]\d{2}:\d{2})$/.test(scheduledAt);
+      const normalizedSched = hasTimezone ? scheduledAt : `${scheduledAt}:00-06:00`;
+      const schedMs = new Date(normalizedSched).getTime();
       if (!Number.isNaN(schedMs)) {
         earlyAccessOpensAt = new Date(schedMs - 2 * 60 * 60 * 1000).toISOString();
         earlyAccessClosesAt = new Date(schedMs).toISOString();

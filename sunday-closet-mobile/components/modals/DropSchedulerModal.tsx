@@ -56,11 +56,12 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
     tomorrow.setDate(tomorrow.getDate() + 1);
     tomorrow.setHours(20, 0, 0, 0);
     const pad = (n: number) => String(n).padStart(2, '0');
-    const defaultLocal = `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(
-      tomorrow.getDate()
-    )}T${pad(tomorrow.getHours())}:${pad(tomorrow.getMinutes())}`;
+    const formatLocalInput = (d: Date) =>
+      `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(
+        d.getHours()
+      )}:${pad(d.getMinutes())}`;
 
-    setScheduledAt(defaultLocal);
+    setScheduledAt(formatLocalInput(tomorrow));
     setSelectedSkus([]);
     setDropName('Drop Domingo Vintage');
 
@@ -72,7 +73,10 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
           if (data.success && data.config) {
             if (data.config.dropName) setDropName(data.config.dropName);
             if (data.config.scheduledAt) {
-              setScheduledAt(String(data.config.scheduledAt).slice(0, 16));
+              const parsed = new Date(data.config.scheduledAt);
+              if (!Number.isNaN(parsed.getTime())) {
+                setScheduledAt(formatLocalInput(parsed));
+              }
             }
             if (Array.isArray(data.config.skus) && data.config.skus.length > 0) {
               setSelectedSkus(data.config.skus);
@@ -116,6 +120,12 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
     }
   };
 
+  const getScheduledAtIso = () => {
+    if (!scheduledAt) return '';
+    const d = new Date(scheduledAt);
+    return Number.isNaN(d.getTime()) ? scheduledAt : d.toISOString();
+  };
+
   const handleToggleEarlyAccessWindow = async (action: 'activate_now' | 'close_now') => {
     try {
       setIsTogglingWindow(true);
@@ -125,7 +135,7 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
         body: JSON.stringify({
           action,
           dropName,
-          scheduledAt,
+          scheduledAt: getScheduledAtIso(),
           skus: selectedSkus,
         }),
       });
@@ -155,15 +165,23 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
       return;
     }
 
+    const scheduledIso = getScheduledAtIso();
+
     try {
       await fetch(`${getApiBase()}/api/early-access`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dropName,
-          scheduledAt,
+          scheduledAt: scheduledIso,
           skus: selectedSkus,
           earlyAccessActive,
+          ...(isWindowOpenNow && windowClosesAt
+            ? {
+                earlyAccessOpensAt: new Date(Date.now() - 1000).toISOString(),
+                earlyAccessClosesAt: windowClosesAt,
+              }
+            : {}),
         }),
       });
     } catch {
@@ -172,7 +190,7 @@ export const DropSchedulerModal: React.FC<DropSchedulerModalProps> = ({
 
     await onScheduleDrop({
       dropName,
-      scheduledAt,
+      scheduledAt: scheduledIso,
       skus: selectedSkus,
     });
   };
